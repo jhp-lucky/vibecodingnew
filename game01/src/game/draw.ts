@@ -59,7 +59,7 @@ function drawOcean(ctx: Ctx, g: Game) {
     const y = row * spacing + off;
     const rowId = Math.floor((g.scroll - off) / spacing) - row;
     const r = srand(Math.abs(rowId) * 17 + 3);
-    for (let k = 0; k < 4; k++) {
+    for (let k = 0; k < 6; k++) {
       const x = r() * W;
       const w = 10 + r() * 22;
       ctx.beginPath();
@@ -267,12 +267,12 @@ export function drawPlayer(ctx: Ctx, p: Player, time: number) {
     ctx.stroke();
   }
 
-  // 레벨 4+: 날개 끝 포드
-  if (p.power >= 4) {
+  // 레벨 3+: 날개 끝 포드 (Lv4는 핑크 발광)
+  if (p.power >= 3) {
     for (const s of [-1, 1]) {
       ctx.save();
       ctx.translate(s * 27, 4);
-      ctx.shadowColor = p.power >= 5 ? "#f472b6" : "#22d3ee";
+      ctx.shadowColor = p.power >= 4 ? "#f472b6" : "#22d3ee";
       ctx.shadowBlur = 12;
       const pod = ctx.createLinearGradient(-3, 0, 3, 0);
       pod.addColorStop(0, "#475569");
@@ -282,7 +282,7 @@ export function drawPlayer(ctx: Ctx, p: Player, time: number) {
       ctx.beginPath();
       ctx.ellipse(0, 0, 3.5, 10, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = p.power >= 5 ? "#f472b6" : "#22d3ee";
+      ctx.fillStyle = p.power >= 4 ? "#f472b6" : "#22d3ee";
       ctx.beginPath();
       ctx.arc(0, -7, 2.2, 0, Math.PI * 2);
       ctx.fill();
@@ -653,39 +653,27 @@ function drawItem(ctx: Ctx, it: Item) {
   ctx.restore();
 }
 
+/** 파워 레벨별 총알 색 */
+const SHOT_TINT = ["#fde047", "#7dd3fc", "#86efac", "#f0abfc"];
+
 function drawShots(ctx: Ctx, g: Game) {
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
+  const tint = SHOT_TINT[Math.min(SHOT_TINT.length - 1, g.player.power - 1)];
   for (const s of g.shots) {
-    if (s.kind === "laser") {
-      ctx.fillStyle = "rgba(34,211,238,0.9)";
-      ctx.fillRect(s.x - 1.5, s.y - 14, 3, 22);
-      ctx.fillStyle = "rgba(255,255,255,0.9)";
-      ctx.fillRect(s.x - 0.6, s.y - 12, 1.2, 18);
-    } else if (s.kind === "homing") {
-      ctx.fillStyle = "#f472b6";
-      ctx.beginPath();
-      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "#fff";
-      ctx.beginPath();
-      ctx.arc(s.x, s.y, s.r * 0.45, 0, Math.PI * 2);
-      ctx.fill();
-    } else {
-      const a = Math.atan2(s.vy, s.vx) + Math.PI / 2;
-      ctx.save();
-      ctx.translate(s.x, s.y);
-      ctx.rotate(a);
-      const sg = ctx.createLinearGradient(0, -12, 0, 10);
-      sg.addColorStop(0, "#ffffff");
-      sg.addColorStop(0.4, "#fde047");
-      sg.addColorStop(1, "rgba(251,146,60,0)");
-      ctx.fillStyle = sg;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, s.r * 0.75, 11, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
+    const a = Math.atan2(s.vy, s.vx) + Math.PI / 2;
+    ctx.save();
+    ctx.translate(s.x, s.y);
+    ctx.rotate(a);
+    const sg = ctx.createLinearGradient(0, -12, 0, 10);
+    sg.addColorStop(0, "#ffffff");
+    sg.addColorStop(0.4, tint);
+    sg.addColorStop(1, "rgba(251,146,60,0)");
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, s.r * 0.75, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
   ctx.restore();
 }

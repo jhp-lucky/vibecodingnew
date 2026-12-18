@@ -1,4 +1,5 @@
 import { drawScene } from "./draw";
+import type { SoundName } from "./sound";
 import {
   H,
   MAX_BOMB,
@@ -42,6 +43,17 @@ const STATS: Record<EnemyKind, { hp: number; r: number; score: number; ground?: 
   pineapple: { hp: 120, r: 52, score: 5000 },
 };
 
+/** 파워 레벨 → 한 번에 발사하는 총알 수 (2, 4, 8, 16) */
+export const shotCount = (power: number) => 2 ** Math.max(1, Math.min(MAX_POWER, power));
+
+/** width: 총구 좌우 폭(px), spread: 양 끝 각도(rad), dmg: 총알 1발 피해 */
+const SHOT_SPEC: Record<number, { width: number; spread: number; dmg: number; r: number; cd: number }> = {
+  1: { width: 14, spread: 0, dmg: 1, r: 4, cd: 0.12 },
+  2: { width: 26, spread: 0.08, dmg: 0.9, r: 4, cd: 0.11 },
+  3: { width: 40, spread: 0.32, dmg: 0.75, r: 4, cd: 0.11 },
+  4: { width: 56, spread: 0.7, dmg: 0.65, r: 4.5, cd: 0.12 },
+};
+
 interface Group {
   alive: number;
   failed: boolean;
@@ -74,6 +86,8 @@ export class Game {
   overTimer = 0;
   /** 조준점 아래 지상 적이 있는지 (렌더링용) */
   sightLock = false;
+  /** 효과음 콜백 (UI에서 주입) */
+  onSound: (s: SoundName) => void = () => {};
 
   constructor() {
     this.reset();
@@ -89,7 +103,6 @@ export class Game {
       lives: 3,
       invuln: 2,
       shotCd: 0,
-      podCd: 0,
       bombCd: 0,
       dead: 0,
       bank: 0,
@@ -116,7 +129,7 @@ export class Game {
     this.over = false;
     this.overTimer = 0;
     // 시작 화면에 섬 몇 개 미리 배치
-    for (let i = 0; i < 3; i++) this.spawnIsland(rand(60, H - 200), false);
+    for (let i = 0; i < 4; i++) this.spawnIsland(rand(60, H - 200), false);
   }
 
   get difficulty() {
@@ -164,7 +177,6 @@ export class Game {
     const p = this.player;
     p.invuln = Math.max(0, p.invuln - dt);
     p.shotCd -= dt;
-    p.podCd -= dt;
     p.bombCd -= dt;
 
     if (p.dead > 0) {
@@ -173,6 +185,7 @@ export class Game {
       if (p.dead <= 0) {
         if (p.lives <= 0) {
           this.over = true;
+          this.onSound("gameOver");
         } else {
           p.x = W / 2;
           p.y = H - 90;
@@ -206,6 +219,7 @@ export class Game {
       if (input.bomb || this.sightLock) {
         this.bombs.push({ sx: p.x, sy: p.y - 10, tx: s.x, ty: s.y, t: 0, dur: 0.42 });
         p.bombCd = 0.55;
+        this.onSound("bomb");
       }
     }
   }
@@ -225,53 +239,15 @@ export class Game {
         life: 2,
       });
 
-    switch (p.power) {
-      case 1:
-        add(0, 0, 1.2, 4);
-        break;
-      case 2:
-        add(-7, 0);
-        add(7, 0);
-        break;
-      case 3:
-        add(0, 0, 1.2, 5);
-        add(-6, -0.14);
-        add(6, 0.14);
-        break;
-      case 4:
-        add(-6, 0);
-        add(6, 0);
-        add(-8, -0.18);
-        add(8, 0.18);
-        break;
-      default:
-        add(0, 0, 1.4, 5);
-        add(-7, -0.1);
-        add(7, 0.1);
-        add(-9, -0.24);
-        add(9, 0.24);
+    // 파워 레벨별 총알 수: Lv1=2, Lv2=4, Lv3=8, Lv4=16
+    const n = shotCount(p.power);
+    const spec = SHOT_SPEC[p.power] ?? SHOT_SPEC[MAX_POWER];
+    for (let i = 0; i < n; i++) {
+      const k = n === 1 ? 0 : i / (n - 1) - 0.5; // -0.5 .. 0.5
+      add(k * spec.width, k * 2 * spec.spread, spec.dmg, spec.r);
     }
-    p.shotCd = p.power >= 3 ? 0.1 : 0.12;
-
-    // 레벨 4+: 날개 포드 레이저 / 레벨 5: 포드 유도탄
-    if (p.power >= 4 && p.podCd <= 0) {
-      for (const side of [-1, 1]) {
-        this.shots.push({ x: p.x + side * 27, y: p.y - 4, vx: 0, vy: -980, r: 3, dmg: 0.8, kind: "laser", life: 1 });
-        if (p.power >= 5) {
-          this.shots.push({
-            x: p.x + side * 27,
-            y: p.y,
-            vx: side * 220,
-            vy: -200,
-            r: 5,
-            dmg: 1.5,
-            kind: "homing",
-            life: 2.2,
-          });
-        }
-      }
-      p.podCd = p.power >= 5 ? 0.32 : 0.16;
-    }
+    p.shotCd = spec.cd;
+    this.onSound("shoot");
   }
 
   private updateSpawns(dt: number) {
@@ -280,6 +256,7 @@ export class Game {
       this.spawnEnemy("pineapple", W / 2, -70);
       this.boss = this.enemies[this.enemies.length - 1];
       this.popups.push({ x: W / 2, y: H / 2 - 40, text: "WARNING! GIANT PINEAPPLE", t: 0, color: "#fbbf24" });
+      this.onSound("warning");
       return;
     }
     if (this.boss) {
@@ -299,7 +276,7 @@ export class Game {
       if (this.time > 12 || this.loop > 0) options.push(() => this.formationBanana());
       if (this.time > 25 || this.loop > 0) options.push(() => this.formationGrape());
       pick(options)();
-      this.spawnTimer = rand(1.3, 2.3) / Math.sqrt(d);
+      this.spawnTimer = rand(1.0, 1.8) / Math.sqrt(d);
     }
   }
 
@@ -384,7 +361,7 @@ export class Game {
     this.islandTimer -= dt;
     if (this.islandTimer <= 0) {
       this.spawnIsland(-110);
-      this.islandTimer = rand(3.2, 5.5);
+      this.islandTimer = rand(2.4, 4);
     }
     for (const i of this.islands) i.y += SCROLL * dt;
     this.islands = this.islands.filter((i) => i.y - i.r < H + 40);
@@ -454,7 +431,7 @@ export class Game {
         case "pineapple": {
           if (e.y < 125) e.y += 45 * dt;
           else {
-            e.x = W / 2 + Math.sin((e.t - 2) * 0.6) * 150;
+            e.x = W / 2 + Math.sin((e.t - 2) * 0.6) * (W * 0.32);
             e.fireCd -= dt;
             if (canShoot && e.fireCd <= 0) {
               const step = Math.floor(e.t * 10) % 3;
@@ -491,30 +468,6 @@ export class Game {
   private updateShots(dt: number) {
     for (const s of this.shots) {
       s.life -= dt;
-      if (s.kind === "homing") {
-        let best: Enemy | null = null;
-        let bd = Infinity;
-        for (const e of this.enemies) {
-          if (e.ground || e.t < 0 || e.y < -20) continue;
-          const dd = (e.x - s.x) ** 2 + (e.y - s.y) ** 2;
-          if (dd < bd) {
-            bd = dd;
-            best = e;
-          }
-        }
-        const speed = 520;
-        let tx = s.vx;
-        let ty = s.vy - 30;
-        if (best) {
-          tx = best.x - s.x;
-          ty = best.y - s.y;
-        }
-        const len = Math.hypot(tx, ty) || 1;
-        s.vx += ((tx / len) * speed - s.vx) * Math.min(1, dt * 6);
-        s.vy += ((ty / len) * speed - s.vy) * Math.min(1, dt * 6);
-        if (Math.random() < 0.6)
-          this.particles.push({ x: s.x, y: s.y, vx: rand(-20, 20), vy: rand(-20, 20), life: 0.3, max: 0.3, color: "#fda4af", size: 2.5 });
-      }
       s.x += s.vx * dt;
       s.y += s.vy * dt;
     }
@@ -540,6 +493,7 @@ export class Game {
         const radius = 22 + this.player.bombLv * 14;
         this.rings.push({ x: b.tx, y: b.ty, t: 0, max: 0.45, r: radius, color: "#fb923c" });
         this.burst(b.tx, b.ty, ["#fdba74", "#f97316", "#fef08a"], 16, 160);
+        this.onSound("boom");
         for (const e of this.enemies) {
           if (e.ground && Math.hypot(e.x - b.tx, e.y - b.ty) < radius + e.r * 0.6) this.damage(e, 3);
         }
@@ -553,6 +507,16 @@ export class Game {
       it.t += dt;
       it.y += 60 * dt;
       it.x = it.baseX + Math.sin(it.t * 2.5) * 18;
+      // 가까이 가면 아이템이 기체 쪽으로 빨려옴
+      const p = this.player;
+      const dx = p.x - it.x;
+      const dy = p.y - it.y;
+      const dist = Math.hypot(dx, dy);
+      if (p.dead <= 0 && !this.over && dist < 110) {
+        const pull = 420 * dt;
+        it.baseX += (dx / dist) * pull;
+        it.y += (dy / dist) * pull;
+      }
     }
     this.items = this.items.filter((it) => it.y < H + 30);
   }
@@ -634,10 +598,13 @@ export class Game {
       case "P":
         if (p.power < MAX_POWER) {
           p.power++;
-          text = p.power === MAX_POWER ? "MAX POWER!" : `POWER UP Lv${p.power}`;
+          text = `${p.power === MAX_POWER ? "MAX POWER!" : "POWER UP!"} ×${shotCount(p.power)} SHOTS`;
+          this.onSound(p.power === MAX_POWER ? "maxPower" : "powerup");
+          this.rings.push({ x: p.x, y: p.y, t: 0, max: 0.8, r: 90, color: "#7dd3fc" });
         } else {
           this.score += 500;
           text = "+500";
+          this.onSound("item");
         }
         color = "#38bdf8";
         this.rings.push({ x: p.x, y: p.y, t: 0, max: 0.5, r: 50, color: "#38bdf8" });
@@ -646,21 +613,25 @@ export class Game {
         if (p.bombLv < MAX_BOMB) {
           p.bombLv++;
           text = `BOMB Lv${p.bombLv}`;
+          this.onSound("powerup");
         } else {
           this.score += 500;
           text = "+500";
+          this.onSound("item");
         }
         color = "#fb923c";
         break;
       case "S":
         p.shield = true;
         text = "SHIELD";
+        this.onSound("shield");
         color = "#4ade80";
         this.rings.push({ x: p.x, y: p.y, t: 0, max: 0.5, r: 40, color: "#4ade80" });
         break;
       case "star":
         this.score += 1000;
         text = "+1000";
+        this.onSound("item");
         color = "#fde047";
         break;
     }
@@ -675,10 +646,12 @@ export class Game {
       p.invuln = 1.2;
       this.rings.push({ x: p.x, y: p.y, t: 0, max: 0.5, r: 60, color: "#4ade80" });
       this.popups.push({ x: p.x, y: p.y - 30, text: "SHIELD BREAK", t: 0, color: "#4ade80" });
+      this.onSound("shieldBreak");
       this.bullets = this.bullets.filter((b) => Math.hypot(b.x - p.x, b.y - p.y) > 80);
       return;
     }
     p.lives--;
+    this.onSound("playerHit");
     p.power = Math.max(1, p.power - 1);
     p.dead = 1.4;
     this.shake = 10;
@@ -691,7 +664,10 @@ export class Game {
     if (e.dead) return;
     e.hp -= dmg;
     e.flash = 0.06;
-    if (e.hp > 0) return;
+    if (e.hp > 0) {
+      this.onSound("hit");
+      return;
+    }
     e.dead = true;
     this.score += e.score;
     this.popups.push({ x: e.x, y: e.y, text: `${e.score}`, t: 0, color: "#fef9c3" });
@@ -699,6 +675,7 @@ export class Game {
 
     if (e.kind === "pineapple") {
       this.shake = 16;
+      this.onSound("bigExplode");
       for (let i = 0; i < 6; i++) this.burst(e.x + rand(-50, 50), e.y + rand(-50, 50), cols, 25, 280);
       this.rings.push({ x: e.x, y: e.y, t: 0, max: 1, r: 160, color: "#fde047" });
       (["P", "P", "S", "B", "star"] as ItemKind[]).forEach((k, i) => this.dropItem(k, e.x - 60 + i * 30, e.y));
@@ -710,6 +687,7 @@ export class Game {
     }
 
     this.burst(e.x, e.y, cols, 14, 170);
+    this.onSound("explode");
     this.rings.push({ x: e.x, y: e.y, t: 0, max: 0.3, r: e.r * 1.8, color: cols[1] });
 
     // 편대 전멸 → 파워업 확정 드롭
@@ -728,10 +706,10 @@ export class Game {
       }
     }
     if (!dropped) {
-      const chance = e.kind === "grape" ? 0.45 : e.kind === "melon" ? 0.25 : 0.12;
+      const chance = e.kind === "grape" ? 0.5 : e.kind === "melon" ? 0.3 : 0.16;
       if (Math.random() < chance) {
         const r = Math.random();
-        const kind: ItemKind = r < 0.45 ? "P" : r < 0.6 ? "B" : r < 0.75 ? "S" : "star";
+        const kind: ItemKind = r < 0.55 ? "P" : r < 0.68 ? "B" : r < 0.8 ? "S" : "star";
         this.dropItem(kind, e.x, e.y);
       }
     }

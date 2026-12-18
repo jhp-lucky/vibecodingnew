@@ -1,17 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bomb, Heart, Pause, Play, RotateCcw, Shield, Zap } from "lucide-react";
+import { Bomb, Heart, Pause, Play, RotateCcw, Shield, Volume2, VolumeX, Zap } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
-import { Game } from "@/game/engine";
+import { Game, shotCount } from "@/game/engine";
+import { Sfx } from "@/game/sound";
 import { H, MAX_BOMB, MAX_POWER, SCROLL, W, type HudData, type InputState } from "@/game/types";
 
 type Status = "title" | "playing" | "paused" | "over";
 const HI_KEY = "fruit-strike-hiscore";
+const MUTE_KEY = "fruit-strike-muted";
 const STEP = 1 / 60;
 
 const emptyInput = (): InputState => ({
@@ -32,10 +34,12 @@ export function GameCanvas() {
   const inputRef = useRef<InputState>(emptyInput());
   const statusRef = useRef<Status>("title");
   const pointerRef = useRef<{ id: number; x: number; y: number } | null>(null);
+  const sfxRef = useRef<Sfx>(new Sfx());
 
   const [status, setStatusState] = useState<Status>("title");
   const [hud, setHud] = useState<HudData | null>(null);
   const [hi, setHi] = useState(0);
+  const [muted, setMuted] = useState(false);
 
   const setStatus = useCallback((s: Status) => {
     statusRef.current = s;
@@ -43,10 +47,23 @@ export function GameCanvas() {
   }, []);
 
   const start = useCallback(() => {
+    // 브라우저 정책상 오디오는 사용자 입력 시점에 켜야 함
+    sfxRef.current.unlock();
+    sfxRef.current.play("start");
     gameRef.current?.reset();
     inputRef.current = emptyInput();
     setStatus("playing");
   }, [setStatus]);
+
+  const toggleMute = useCallback(() => {
+    setMuted((m) => {
+      const next = !m;
+      sfxRef.current.setMuted(next);
+      localStorage.setItem(MUTE_KEY, next ? "1" : "0");
+      if (!next) sfxRef.current.unlock();
+      return next;
+    });
+  }, []);
 
   const togglePause = useCallback(() => {
     if (statusRef.current === "playing") setStatus("paused");
@@ -57,6 +74,10 @@ export function GameCanvas() {
   useEffect(() => {
     const v = Number(localStorage.getItem(HI_KEY) ?? 0);
     if (v) setHi(v);
+    if (localStorage.getItem(MUTE_KEY) === "1") {
+      sfxRef.current.setMuted(true);
+      setMuted(true);
+    }
   }, []);
 
   // 게임 루프
@@ -67,6 +88,7 @@ export function GameCanvas() {
     if (!ctx) return;
     const game = new Game();
     gameRef.current = game;
+    game.onSound = (name) => sfxRef.current.play(name);
     // 개발 모드 디버깅용 (콘솔에서 __game.player.power = 5 등)
     if (process.env.NODE_ENV !== "production") (window as unknown as { __game?: Game }).__game = game;
 
@@ -144,6 +166,7 @@ export function GameCanvas() {
         e.preventDefault();
       }
       if (e.code === "KeyP" || e.code === "Escape") togglePause();
+      if (e.code === "KeyM") toggleMute();
       if (e.code === "Enter" && (statusRef.current === "title" || statusRef.current === "over")) start();
     };
     const up = (e: KeyboardEvent) => {
@@ -162,7 +185,7 @@ export function GameCanvas() {
       window.removeEventListener("keyup", up);
       window.removeEventListener("blur", blur);
     };
-  }, [start, togglePause, setStatus]);
+  }, [start, togglePause, toggleMute, setStatus]);
 
   // 터치/마우스 드래그
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -190,7 +213,7 @@ export function GameCanvas() {
 
   return (
     <div
-      className="relative mx-auto aspect-[3/4] h-[min(calc(100dvh-2rem),calc((100vw-1rem)*4/3))] touch-none select-none overflow-hidden rounded-2xl border border-white/10 shadow-2xl shadow-cyan-500/10"
+      className="relative mx-auto aspect-[4/3] w-[min(800px,calc(100vw-1rem),calc((100dvh-1rem)*4/3))] touch-none select-none overflow-hidden rounded-2xl border border-white/10 shadow-2xl shadow-cyan-500/10"
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -204,16 +227,19 @@ export function GameCanvas() {
             <div className="font-mono text-xl font-bold tabular-nums drop-shadow">{hud.score.toLocaleString()}</div>
             <div className="font-mono text-[11px] text-white/60 tabular-nums">HI {Math.max(hi, hud.score).toLocaleString()}</div>
             <div className="flex gap-0.5 pt-0.5">
-              {Array.from({ length: Math.max(0, hud.lives) }).map((_, i) => (
+              {Array.from({ length: Math.min(5, Math.max(0, hud.lives)) }).map((_, i) => (
                 <Heart key={i} className="size-4 fill-rose-500 text-rose-400" />
               ))}
+              {hud.lives > 5 && <span className="font-mono text-xs leading-4">×{hud.lives}</span>}
             </div>
           </div>
-          <div className="w-36 space-y-1.5">
+          <div className="w-48 space-y-1.5">
             <div className="flex items-center gap-1.5">
               <Zap className="size-3.5 shrink-0 text-sky-300" />
               <Progress value={(hud.power / MAX_POWER) * 100} className="flex-1 [&_[data-slot=progress-indicator]]:bg-sky-400 [&_[data-slot=progress-track]]:h-1.5 [&_[data-slot=progress-track]]:bg-white/15" />
-              <span className="w-8 text-right font-mono text-[11px]">{hud.power === MAX_POWER ? "MAX" : `Lv${hud.power}`}</span>
+              <span className="w-16 text-right font-mono text-[11px]">
+                {hud.power === MAX_POWER ? "MAX" : `Lv${hud.power}`} ×{shotCount(hud.power)}
+              </span>
             </div>
             <div className="flex items-center justify-end gap-1">
               <Badge variant="secondary" className="h-5 gap-1 bg-orange-500/80 px-1.5 text-[10px] text-white">
@@ -229,18 +255,30 @@ export function GameCanvas() {
         </div>
       )}
 
-      {status === "playing" && (
+      <div className="absolute right-2 bottom-2 z-10 flex gap-1" onPointerDown={(e) => e.stopPropagation()}>
         <Button
           size="icon-sm"
           variant="ghost"
-          aria-label="일시정지"
-          className="absolute right-2 bottom-2 text-white/70 hover:bg-white/10 hover:text-white"
-          onClick={togglePause}
-          onPointerDown={(e) => e.stopPropagation()}
+          aria-label={muted ? "소리 켜기" : "소리 끄기"}
+          title="소리 (M)"
+          className="text-white/70 hover:bg-white/10 hover:text-white"
+          onClick={toggleMute}
         >
-          <Pause />
+          {muted ? <VolumeX /> : <Volume2 />}
         </Button>
-      )}
+        {status === "playing" && (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="일시정지"
+            title="일시정지 (P)"
+            className="text-white/70 hover:bg-white/10 hover:text-white"
+            onClick={togglePause}
+          >
+            <Pause />
+          </Button>
+        )}
+      </div>
 
       {status === "title" && (
         <Overlay>
@@ -256,9 +294,10 @@ export function GameCanvas() {
               <Row k="Space / Z" v="공중 샷 (누르고 있기)" />
               <Row k="X" v="지상 폭탄 (조준점)" />
               <Row k="P / Esc" v="일시정지" />
+              <Row k="M" v="소리 켜기/끄기" />
               <Row k="터치" v="드래그 이동 · 자동 공격" />
               <div className="flex flex-wrap gap-1.5 pt-2">
-                <Badge className="bg-sky-500 text-white">P 파워업</Badge>
+                <Badge className="bg-sky-500 text-white">P 총알 2→4→8→16</Badge>
                 <Badge className="bg-orange-500 text-white">B 폭탄강화</Badge>
                 <Badge className="bg-green-500 text-white">S 실드</Badge>
                 <Badge className="bg-yellow-400 text-black">★ 보너스</Badge>

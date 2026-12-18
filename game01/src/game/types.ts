@@ -1,8 +1,8 @@
-export const W = 480;
-export const H = 640;
+export const W = 800;
+export const H = 600;
 /** 지상(섬, 수박 포대)이 흐르는 속도 px/s */
 export const SCROLL = 55;
-export const MAX_POWER = 5;
+export const MAX_POWER = 4;
 export const MAX_BOMB = 3;
 
 export type EnemyKind = "cherry" | "apple" | "banana" | "grape" | "melon" | "pineapple";
@@ -17,7 +17,6 @@ export interface Player {
   lives: number;
   invuln: number;
   shotCd: number;
-  podCd: number;
   bombCd: number;
   dead: number; // >0 이면 사망 후 재등장 대기
   bank: number; // 좌우 기울기 -1..1
@@ -51,7 +50,7 @@ export interface Shot {
   vy: number;
   r: number;
   dmg: number;
-  kind: "shot" | "laser" | "homing";
+  kind: "shot";
   life: number;
 }
 
